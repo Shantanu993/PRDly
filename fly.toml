@@ -1,0 +1,82 @@
+# Fly.io deployment configuration for AI Product Manager API
+# Deploy: fly deploy --config fly.toml
+# https://fly.io/docs/reference/configuration/
+
+app = "ai-pm-api"  # Change to your app name
+primary_region = "sjc"
+console_command = "/app/node_modules/.bin/prisma studio"
+
+[env]
+  NODE_ENV = "production"
+  LOG_LEVEL = "info"
+
+[build]
+  builder = "dockerfile"
+  dockerfile = "./Dockerfile.prod"
+  ignorefile = ".dockerignore"
+
+  [build.args]
+    NODE_VERSION = "20"
+    PNPM_VERSION = "latest"
+
+[http_service]
+  internal_port = 4000
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  processes = ["app"]
+
+  [http_service.checks]
+    enabled = true
+    grace_period = "10s"
+    interval = "30s"
+    method = "get"
+    path = "/health"
+    protocol = "http"
+    timeout = "5s"
+    tls_skip_verify = false
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 256
+  processes = ["app"]
+
+[[statics]]
+  guest_path = "/app/public"
+  url_prefix = "/public"
+
+[env.production]
+  [env.production.metrics]
+    port = 9090
+    path = "/metrics"
+
+[[services]]
+  internal_port = 5432
+  processes = ["db"]
+  protocol = "tcp"
+
+  [[services.ports]]
+    handlers = ["pg_tls"]
+    port = 5432
+
+[mounts]
+  source = "postgres_data"
+  destination = "/var/lib/postgresql/data"
+  processes = ["db"]
+
+[env.development]
+  # Development-specific overrides can go here
+  LOG_LEVEL = "debug"
+
+# Secrets (set via fly secrets set)
+# Required secrets to set:
+# fly secrets set JWT_SECRET="your-secret"
+# fly secrets set STRIPE_SECRET_KEY="sk_..."
+# fly secrets set STRIPE_WEBHOOK_SECRET="whsec_..."
+# fly secrets set OPENAI_API_KEY="sk-..."
+# fly secrets set DATABASE_URL="postgresql://..."
+
+# Optional Placements
+# [[placement]]
+#   regions = ["sjc", "lax", "iad"]
