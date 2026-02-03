@@ -1,0 +1,277 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserTier {
+  FREE          // 3 projects
+  STARTER       // 10 projects
+  PROFESSIONAL  // 20 projects
+  CUSTOM        // Custom limit
+  ENTERPRISE    // Unlimited
+}
+
+enum ProjectStatus {
+  DRAFT
+  CLARIFYING
+  GENERATING
+  COMPLETED
+  ARCHIVED
+}
+
+enum FeaturePriority {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+model User {
+  id                String         @id @default(cuid())
+  email             String         @unique
+  passwordHash      String
+  name              String?
+  tier              UserTier       @default(FREE)
+  projectCount      Int            @default(0)
+  customProjectLimit Int?          // For CUSTOM tier only
+  refreshToken      String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  
+  projects          Project[]
+  subscription      Subscription?
+  usageQuota        UsageQuota?
+  
+  @@index([email])
+  @@map("users")
+}
+
+model Project {
+  id                String         @id @default(cuid())
+  userId            String
+  title             String
+  rawIdea           String         @db.Text
+  status            ProjectStatus  @default(DRAFT)
+  clarifyingQuestions Json?
+  clarifiedAnswers  Json?
+  prd               PRD?
+  generationSession GenerationSession?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("projects")
+}
+
+enum GenerationStatus {
+  IDLE
+  ASKING_QUESTIONS
+  GENERATING
+  COMPLETING
+  COMPLETED
+  ERROR
+}
+
+model GenerationSession {
+  id                String            @id @default(cuid())
+  projectId         String            @unique
+  status            GenerationStatus  @default(IDLE)
+  currentPhase      String?           // "clarifying" or "generating"
+  questionsAnswered Int               @default(0)
+  totalQuestions    Int               @default(0)
+  generatedSections String[]          @default([])
+  lastActivityAt    DateTime          @default(now())
+  errorMessage      String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  
+  project           Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clarifyingQuestions ClarifyingQuestion[]
+  sections          PRDSection[]
+  
+  @@index([projectId])
+  @@index([status])
+  @@map("generation_sessions")
+}
+
+model ClarifyingQuestion {
+  id                String            @id @default(cuid())
+  sessionId         String
+  question          String            @db.Text
+  category          String            // "target_audience", "features", "tech_stack", etc.
+  priority          Int               @default(0)
+  answer            String?           @db.Text
+  answeredAt        DateTime?
+  isRequired        Boolean           @default(true)
+  metadata          Json?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  
+  session           GenerationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  
+  @@index([sessionId])
+  @@index([answeredAt])
+  @@map("clarifying_questions")
+}
+
+model PRDSection {
+  id                String            @id @default(cuid())
+  sessionId         String
+  sectionType       String            // "overview", "goals", "features", "personas", etc.
+  content           String            @db.Text
+  isGenerated       Boolean           @default(true)
+  isEdited          Boolean           @default(false)
+  editHistory       Json?             // Track user edits
+  regenerationCount Int               @default(0)
+  generatedAt       DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  
+  session           GenerationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  
+  @@index([sessionId])
+  @@index([sectionType])
+  @@map("prd_sections")
+}
+
+model PRD {
+  id                String         @id @default(cuid())
+  projectId         String         @unique
+  currentVersionId  String?        // Pointer to latest version
+  overview          String         @db.Text
+  problemStatement  String         @db.Text
+  targetAudience    String         @db.Text
+  goals             Json
+  features          Json
+  personas          Json
+  userStories       Json
+  techStack         Json
+  risks             Json
+  successMetrics    Json
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  
+  project           Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versions          PRDVersion[]
+  sections          PRDEditableSection[]
+  
+  @@index([projectId])
+  @@map("prds")
+}
+
+model PRDVersion {
+  id                String         @id @default(cuid())
+  prdId             String
+  versionNumber     Int            // Auto-increment per PRD
+  snapshot          Json           // Complete PRD snapshot
+  changeDescription String?        // What changed in this version
+  editedSections    String[]       // Which sections were edited
+  createdAt         DateTime       @default(now())
+  createdBy         String         // User ID who created version
+  
+  prd               PRD            @relation(fields: [prdId], references: [id], onDelete: Cascade)
+  
+  @@unique([prdId, versionNumber])
+  @@index([prdId])
+  @@index([createdAt])
+  @@map("prd_versions")
+}
+
+model PRDEditableSection {
+  id                String         @id @default(cuid())
+  prdId             String
+  sectionType       String         // Same as generation phase
+  content           String         @db.Text
+  originalContent   String         @db.Text // Original AI-generated content
+  isEdited          Boolean        @default(false)
+  editedAt          DateTime?
+  editedBy          String?        // User ID
+  metadata          Json?          // Section-specific metadata
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  
+  prd               PRD            @relation(fields: [prdId], references: [id], onDelete: Cascade)
+  changes           SectionChange[]
+  dependencies      SectionDependency[] @relation("dependsOn")
+  dependsOnMe       SectionDependency[] @relation("requiredBy")
+  
+  @@unique([prdId, sectionType])
+  @@index([prdId])
+  @@index([sectionType])
+  @@map("prd_editable_sections")
+}
+
+model SectionChange {
+  id                String         @id @default(cuid())
+  sectionId         String
+  changeType        String         // "edit" | "regenerate" | "revert"
+  oldContent        String         @db.Text
+  newContent        String         @db.Text
+  reason            String?        // Why the change was made
+  createdAt         DateTime       @default(now())
+  createdBy         String?        // User ID
+  
+  section           PRDEditableSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  
+  @@index([sectionId])
+  @@index([createdAt])
+  @@map("section_changes")
+}
+
+model SectionDependency {
+  id                String         @id @default(cuid())
+  fromSectionId     String         // Section that depends on another
+  toSectionId       String         // Section that is required
+  dependencyType    String         // "requires_insight" | "requires_approval" | "contextual"
+  description       String?        // Why there's a dependency
+  isBreakable       Boolean        @default(false) // Can user ignore this?
+  createdAt         DateTime       @default(now())
+  
+  fromSection       PRDEditableSection @relation("dependsOn", fields: [fromSectionId], references: [id], onDelete: Cascade)
+  toSection         PRDEditableSection @relation("requiredBy", fields: [toSectionId], references: [id], onDelete: Cascade)
+  
+  @@unique([fromSectionId, toSectionId])
+  @@index([fromSectionId])
+  @@index([toSectionId])
+  @@map("section_dependencies")
+}
+
+model Subscription {
+  id                String         @id @default(cuid())
+  userId            String         @unique
+  stripeCustomerId  String         @unique
+  stripeSubscriptionId String?     @unique
+  stripePriceId     String?
+  status            String         @default("inactive")
+  currentPeriodEnd  DateTime?
+  cancelAtPeriodEnd Boolean        @default(false)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+  @@index([stripeCustomerId])
+  @@map("subscriptions")
+}
+
+model UsageQuota {
+  id                String         @id @default(cuid())
+  userId            String         @unique
+  projectsUsed      Int            @default(0)
+  projectsLimit     Int
+  resetDate         DateTime?      // For custom reset cycles
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+  @@map("usage_quotas")
+}
