@@ -1,0 +1,2 @@
+-- Add new pricing tiers to UserTier enum
+-- This will be handled by Prisma migrate dev
